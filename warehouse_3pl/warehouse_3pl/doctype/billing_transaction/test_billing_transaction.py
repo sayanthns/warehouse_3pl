@@ -122,3 +122,56 @@ class TestBillingTransaction(FrappeTestCase):
         )
 
         self.assertIsNone(bt_name)
+
+    # ------------------------------------------------------------------
+    # Tests 5-9: Warn the user when work is completed without a rate
+    # ------------------------------------------------------------------
+    def _log(self, activity_type, uom="Per Unit"):
+        frappe.clear_messages()
+        bt_name = create_billing_transaction(
+            client=self.client.name,
+            activity_type=activity_type,
+            qty=10,
+            source_doctype="Pick Task",
+            source_name="TEST-WARN",
+            uom=uom,
+        )
+        return bt_name, " ".join(m.get("message", "") for m in frappe.get_message_log())
+
+    def test_warns_when_activity_missing_from_rate_card(self):
+        bt_name, message = self._log("Packing")
+
+        self.assertIsNone(bt_name)
+        self.assertIn(self.client.name, message)
+        self.assertIn("Packing", message)
+        self.assertIn(self.rate_card.name, message)
+
+    def test_warns_when_only_the_unit_differs(self):
+        # The rate card has Receiving, but Per Pallet
+        bt_name, message = self._log("Receiving", uom="Per Unit")
+
+        self.assertIsNone(bt_name)
+        self.assertIn("Receiving", message)
+        self.assertIn("Per Unit", message)
+
+    def test_warns_when_client_has_no_active_rate_card(self):
+        self.rate_card.db_set("status", "Draft")
+        bt_name, message = self._log("Picking")
+
+        self.assertIsNone(bt_name)
+        self.assertIn(self.client.name, message)
+        self.assertIn("no active Rate Card", message)
+
+    def test_no_warning_when_rate_exists(self):
+        bt_name, message = self._log("Picking")
+
+        self.assertIsNotNone(bt_name)
+        self.assertEqual(message, "")
+
+    def test_no_warning_when_rate_is_deliberately_zero(self):
+        self.rate_card.append("rate_lines", {"activity_type": "Packing", "uom": "Per Unit", "rate": 0})
+        self.rate_card.save(ignore_permissions=True)
+        bt_name, message = self._log("Packing")
+
+        self.assertIsNone(bt_name)
+        self.assertEqual(message, "")
