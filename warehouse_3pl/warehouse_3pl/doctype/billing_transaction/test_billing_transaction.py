@@ -1,8 +1,13 @@
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import today
 
-from warehouse_3pl.warehouse_3pl.utils.billing import create_billing_transaction
+from warehouse_3pl.warehouse_3pl.utils.billing import (
+    create_billing_transaction,
+    create_minimum_charge_top_ups,
+)
 
 
 def get_or_create_test_client():
@@ -175,3 +180,131 @@ class TestBillingTransaction(FrappeTestCase):
 
         self.assertIsNone(bt_name)
         self.assertEqual(message, "")
+
+
+class TestMonthlyMinimumCharge(FrappeTestCase):
+    """Minimum Charge is a fee per month, for activities the client used in that month."""
+
+    PERIOD = "2025-02"
+
+    def setUp(self):
+        self.client = get_or_create_test_client().name
+        self.card = self.make_card("2025-01-01", minimum=500)
+
+    def tearDown(self):
+        frappe.db.rollback()
+
+    def make_card(self, effective_from, minimum, status="Active"):
+        return frappe.get_doc({
+            "doctype": "Rate Card",
+            "client": self.client,
+            "effective_from": effective_from,
+            "status": status,
+            "rate_lines": [
+                {"activity_type": "Picking", "uom": "Per Unit", "rate": 2, "minimum_charge": minimum},
+                {"activity_type": "Packing", "uom": "Per Unit", "rate": 1, "minimum_charge": 100},
+                {"activity_type": "Shipping", "uom": "Per Order", "rate": 5, "minimum_charge": 0},
+            ],
+        }).insert(ignore_permissions=True)
+
+    def charge(self, qty, date="2025-02-10", activity_type="Picking", uom="Per Unit", rate=2):
+        return frappe.get_doc({
+            "doctype": "Billing Transaction",
+            "client": self.client,
+            "activity_type": activity_type,
+            "qty": qty,
+            "uom": uom,
+            "rate": rate,
+            "transaction_date": date,
+        }).insert(ignore_permissions=True)
+
+    def top_ups(self):
+        return frappe.get_all(
+            "Billing Transaction",
+            {"client": self.client, "source_doctype": "Rate Card"},
+            ["activity_type", "uom", "qty", "rate", "amount", "source_name", "billing_period", "transaction_date"],
+        )
+
+    def run_month(self):
+        create_minimum_charge_top_ups(self.PERIOD)
+        return self.top_ups()
+
+    def test_tops_up_to_the_minimum_once_for_the_month(self):
+        self.charge(100)
+        self.charge(60, date="2025-02-28")
+        rows = self.run_month()
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].activity_type, "Picking")
+        self.assertEqual((rows[0].qty, rows[0].rate, rows[0].amount), (1, 180, 180))
+        self.assertEqual(rows[0].source_name, self.card.name)
+        self.assertEqual(rows[0].billing_period, self.PERIOD)
+        self.assertEqual(str(rows[0].transaction_date), "2025-02-28")
+
+    def test_running_again_adds_nothing(self):
+        self.charge(100)
+        self.run_month()
+        self.assertEqual(len(self.run_month()), 1)
+
+    def test_no_top_up_at_or_above_the_minimum(self):
+        self.charge(250)
+        self.assertEqual(self.run_month(), [])
+
+    def test_no_top_up_for_unused_activity_or_client(self):
+        self.assertEqual(self.run_month(), [])
+
+    def test_no_top_up_when_the_line_has_no_minimum(self):
+        self.charge(1, activity_type="Shipping", uom="Per Order", rate=5)
+        self.assertEqual(self.run_month(), [])
+
+    def test_other_months_and_units_do_not_count(self):
+        self.charge(100)
+        self.charge(500, date="2025-01-31")
+        self.charge(500, date="2025-03-01")
+        self.charge(500, uom="Per Order")
+        self.assertEqual([r.amount for r in self.run_month()], [300])
+
+    def test_uses_the_card_that_applied_in_that_month(self):
+        self.card.db_set("status", "Expired")
+        self.make_card("2025-03-01", minimum=900)
+        self.charge(100)
+        rows = self.run_month()
+
+        self.assertEqual([(r.amount, r.source_name) for r in rows], [(300, self.card.name)])
+
+    def test_draft_card_is_ignored(self):
+        self.card.db_set("status", "Draft")
+        self.charge(100)
+        self.assertEqual(self.run_month(), [])
+
+    def test_monthly_job_bills_the_previous_month(self):
+        self.charge(100)
+        with patch("warehouse_3pl.warehouse_3pl.utils.billing.today", return_value="2025-03-01"):
+            create_minimum_charge_top_ups()
+        self.assertEqual([r.amount for r in self.top_ups()], [300])
+        self.assertIn(
+            "warehouse_3pl.warehouse_3pl.utils.billing.create_minimum_charge_top_ups",
+            frappe.get_hooks("scheduler_events", app_name="warehouse_3pl")["monthly"],
+        )
+
+    def test_one_failing_client_does_not_stop_the_others(self):
+        from warehouse_3pl.warehouse_3pl.utils import billing
+
+        other = frappe.copy_doc(frappe.get_doc("Customer", self.client))
+        other.customer_name = "_Test BT Broken Client"
+        other.insert(ignore_permissions=True)
+        self.charge(100)
+        broken = self.charge(1)
+        broken.db_set("client", other.name)
+        real = billing.top_up_client
+
+        def fail_for_other(client, *args):
+            if client == other.name:
+                raise ValueError("broken")
+            real(client, *args)
+
+        with patch.object(billing, "top_up_client", side_effect=fail_for_other):
+            rows = self.run_month()
+
+        self.assertEqual([r.amount for r in rows], [300])
+        self.assertTrue(frappe.db.exists("Error Log", {"method": ("like", f"%{other.name}%")}))

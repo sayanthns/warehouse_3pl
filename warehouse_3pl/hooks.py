@@ -153,6 +153,12 @@ after_install = "warehouse_3pl.warehouse_3pl.custom_fields.setup.setup_custom_fi
 # Scheduled Tasks
 # ---------------
 
+scheduler_events = {
+	"monthly": [
+		"warehouse_3pl.warehouse_3pl.utils.billing.create_minimum_charge_top_ups"
+	],
+}
+
 # scheduler_events = {
 # 	"all": [
 # 		"warehouse_3pl.tasks.all"

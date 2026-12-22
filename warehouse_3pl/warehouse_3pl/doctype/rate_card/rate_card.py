@@ -21,11 +21,15 @@ class RateCard(Document):
             seen.add(key)
 
 
-def get_active_rate_card(client):
-    """Name of the client's latest active Rate Card, or None."""
+def get_active_rate_card(client, on_date=None, status="Active"):
+    """Name of the client's latest active Rate Card on a date (default today), or None."""
     return frappe.db.get_value(
         "Rate Card",
-        {"client": client, "status": "Active", "effective_from": ("<=", frappe.utils.today())},
+        {
+            "client": client,
+            "status": status,
+            "effective_from": ("<=", on_date or frappe.utils.today()),
+        },
         "name",
         order_by="effective_from desc",
     )
