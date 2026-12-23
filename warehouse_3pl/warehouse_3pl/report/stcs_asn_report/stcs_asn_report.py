@@ -33,7 +33,7 @@ def get_columns():
         {"label": _("Quantity"), "fieldname": "quantity", "fieldtype": "Float", "width": 100},
         {"label": _("Shipset"), "fieldname": "shipset", "fieldtype": "Data", "width": 120},
         {"label": _("Status Message"), "fieldname": "status_message", "fieldtype": "Data", "width": 140},
-        {"label": _("GRN Number"), "fieldname": "grn_number", "fieldtype": "Link", "options": "Receiving", "width": 160},
+        {"label": _("GRN Number"), "fieldname": "grn_number", "fieldtype": "Data", "width": 160},
     ]
 
 
@@ -77,11 +77,14 @@ def get_data(filters):
             line.uom AS uom,
             line.lot_no AS shipset,
             asn.status AS status_message,
-            rcv.name AS grn_number
+            (
+                SELECT GROUP_CONCAT(rcv.name ORDER BY rcv.name SEPARATOR ', ')
+                FROM `tabReceiving` rcv
+                WHERE rcv.asn = asn.name AND rcv.docstatus = 1
+            ) AS grn_number
         FROM `tabASN` asn
         INNER JOIN `tabASN Line` line ON line.parent = asn.name
         LEFT JOIN `tabItem` item ON item.item_code = line.item_code
-        LEFT JOIN `tabReceiving` rcv ON rcv.asn = asn.name AND rcv.docstatus = 1
         {where_clause}
         ORDER BY asn.expected_date DESC, asn.name, line.idx
     """

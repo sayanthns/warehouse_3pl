@@ -14,8 +14,8 @@ from frappe.utils import cint, flt, today
 from frappe.utils.password import get_decrypted_password
 
 from warehouse_3pl import __version__
+from warehouse_3pl.warehouse_3pl.doctype.asn.asn import OPEN_STATUSES, check_asn_is_open, get_remaining_lines
 from warehouse_3pl.warehouse_3pl.utils.services import _get_services
-from warehouse_3pl.warehouse_3pl.utils.uom import get_stock_qty
 
 OPERATOR = "Warehouse Operator"
 SUPERVISOR = "Warehouse Supervisor"
@@ -145,7 +145,7 @@ def get_home():
 
 
 def _open_asn_filters():
-    return {"docstatus": 1, "status": ("in", ("Confirmed", "Receiving"))}
+    return {"docstatus": 1, "status": ("in", OPEN_STATUSES)}
 
 
 @frappe.whitelist(methods=["GET"])
@@ -176,15 +176,9 @@ def _get_open_asns():
         order_by="expected_date",
         limit=LIST_LIMIT,
     )
-    lines = frappe.get_all(
-        "ASN Line",
-        {"parent": ("in", [asn.name for asn in asns] or [""])},
-        ["parent", "item_code", "uom", "expected_qty"],
-    )
+    lines = get_remaining_lines([asn.name for asn in asns])
     for asn in asns:
-        quantities = [
-            get_stock_qty(line.item_code, line.uom, line.expected_qty) for line in lines if line.parent == asn.name
-        ]
+        quantities = [line.remaining_qty for line in lines if line.parent == asn.name]
         asn.update({"lines": len(quantities), "qty": sum(quantities)})
     return asns
 
@@ -434,7 +428,8 @@ def get_asn(name: str):
     _check_app_user()
     asn = frappe.get_doc("ASN", name)
     asn.check_permission("read")
-    items = _get_items({row.item_code for row in asn.items})
+    lines = get_remaining_lines([asn.name])
+    items = _get_items({row.item_code for row in lines})
     return {
         "name": asn.name,
         "client": asn.client,
@@ -442,10 +437,10 @@ def get_asn(name: str):
         "expected_date": asn.expected_date,
         "supplier_ref": asn.supplier_ref,
         "notes": asn.notes,
-        "is_open": asn.docstatus == 1 and asn.status in ("Confirmed", "Receiving"),
+        "is_open": asn.docstatus == 1 and asn.status in OPEN_STATUSES,
         "items": [
-            {**items[row.item_code], "expected_qty": get_stock_qty(row.item_code, row.uom, row.expected_qty), "lot_no": row.lot_no}
-            for row in asn.items
+            {**items[row.item_code], "expected_qty": row.remaining_qty, "lot_no": row.lot_no}
+            for row in lines
         ],
         "services": _get_service_choices(asn.client),
     }
@@ -468,7 +463,8 @@ def submit_receipt(
     if name := _get_receipt_of_request(request_id):
         return _get_receipt_result(name)
     if asn:
-        _check_asn_is_open(asn, client)
+        check_asn_is_open(asn)
+        _check_asn_client(asn, client)
 
     doc = frappe.get_doc({
         "doctype": "Receiving",
@@ -503,11 +499,8 @@ def _get_receipt_result(name):
     return {"name": name, "putaway_tasks": frappe.db.count("Putaway Task", {"receiving_ref": name})}
 
 
-def _check_asn_is_open(name, client):
-    asn = frappe.db.get_value("ASN", name, ["client", "status", "docstatus"], as_dict=True, for_update=True)
-    if not asn or asn.docstatus != 1 or asn.status not in ("Confirmed", "Receiving"):
-        frappe.throw(_("ASN {0} is already received or not open").format(name))
-    if asn.client != client:
+def _check_asn_client(name, client):
+    if frappe.db.get_value("ASN", name, "client") != client:
         frappe.throw(_("ASN {0} belongs to another client").format(name))
 
 

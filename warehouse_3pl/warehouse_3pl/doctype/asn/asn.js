@@ -14,12 +14,27 @@ frappe.ui.form.on('ASN', {
         }
     },
     refresh(frm) {
-        if (frm.doc.docstatus === 1 && !['Received','Closed','Cancelled'].includes(frm.doc.status)) {
+        if (frm.doc.docstatus !== 1) {
+            return;
+        }
+        var can_close = frappe.model.can_submit('ASN');
+        if (['Confirmed', 'Receiving'].includes(frm.doc.status)) {
             frm.add_custom_button(__('Create Receiving'), function() {
                 frappe.model.open_mapped_doc({
                     method: 'warehouse_3pl.warehouse_3pl.doctype.asn.asn.make_receiving',
                     frm: frm,
                 });
+            }, __('Actions'));
+            if (can_close) {
+                frm.add_custom_button(__('Close'), function() {
+                    frappe.confirm(__('Close this ASN? Use this when the rest of the shipment is not coming.'), function() {
+                        frm.call('close_asn').then(() => frm.reload_doc());
+                    });
+                }, __('Actions'));
+            }
+        } else if (can_close) {
+            frm.add_custom_button(__('Reopen'), function() {
+                frm.call('reopen_asn').then(() => frm.reload_doc());
             }, __('Actions'));
         }
     }

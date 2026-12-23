@@ -3,6 +3,13 @@ frappe.ui.form.on('Receiving', {
         frm.set_query('client', function() {
             return { filters: { 'is_3pl_client': 1 } };
         });
+        frm.set_query('asn', function() {
+            var filters = { docstatus: 1, status: ['in', ['Confirmed', 'Receiving']] };
+            if (frm.doc.client) {
+                filters.client = frm.doc.client;
+            }
+            return { filters: filters };
+        });
     },
     warehouse_job(frm) {
         if (frm.doc.warehouse_job && !frm.doc.client) {

@@ -28,4 +28,11 @@ frappe.query_reports["STCS ASN Report"] = {
             options: "\nDraft\nConfirmed\nReceiving\nReceived\nClosed\nCancelled",
         },
     ],
+    formatter(value, row, column, data, default_formatter) {
+        // A shipment can arrive in several receipts
+        if (column.fieldname === "grn_number" && value) {
+            return value.split(", ").map((name) => frappe.utils.get_form_link("Receiving", name, true)).join(", ");
+        }
+        return default_formatter(value, row, column, data);
+    },
 };

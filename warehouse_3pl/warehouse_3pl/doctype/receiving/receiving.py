@@ -2,6 +2,7 @@ import frappe
 from frappe.model.document import Document
 from frappe.utils import today
 
+from warehouse_3pl.warehouse_3pl.doctype.asn.asn import check_asn_is_open, update_receiving_status
 from warehouse_3pl.warehouse_3pl.utils.services import charge_services, set_services
 
 
@@ -11,6 +12,10 @@ class Receiving(Document):
         self.validate_items()
         self.pull_from_asn()
         set_services(self, sum(row.received_qty or 0 for row in self.items))
+
+    def before_submit(self):
+        if self.asn:
+            check_asn_is_open(self.asn)
 
     def on_submit(self):
         self.create_stock_entry()
@@ -23,6 +28,7 @@ class Receiving(Document):
     def on_cancel(self):
         self.cancel_stock_entry()
         self.cancel_putaway_tasks()
+        self.update_asn_status()
         self.db_set("status", "Cancelled")
 
     def validate_client_is_3pl(self):
@@ -139,7 +145,7 @@ class Receiving(Document):
 
     def update_asn_status(self):
         if self.asn:
-            frappe.db.set_value("ASN", self.asn, "status", "Received")
+            update_receiving_status(self.asn)
 
     def cancel_stock_entry(self):
         if self.stock_entry:
