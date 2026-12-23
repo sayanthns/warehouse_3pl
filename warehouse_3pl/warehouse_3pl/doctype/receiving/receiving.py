@@ -18,7 +18,7 @@ class Receiving(Document):
         self.validate_client_is_3pl()
         self.validate_items()
         self.pull_from_asn()
-        set_services(self, sum(row.received_qty or 0 for row in self.items))
+        set_services(self, sum(row.received_qty or 0 for row in self.items), self.receiving_date)
 
     def before_submit(self):
         if self.asn:

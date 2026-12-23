@@ -2,9 +2,13 @@ import frappe
 from erpnext.accounts.party import get_due_date
 from frappe import _
 from frappe.query_builder.functions import Sum
-from frappe.utils import add_months, escape_html, flt, get_first_day, get_last_day, getdate, today
+from frappe.utils import add_months, escape_html, flt, formatdate, get_first_day, get_last_day, getdate, today
 
-from warehouse_3pl.warehouse_3pl.doctype.rate_card.rate_card import get_active_rate_card, get_rate
+from warehouse_3pl.warehouse_3pl.doctype.rate_card.rate_card import (
+    get_active_rate_card,
+    get_rate,
+    get_rate_card_of_month,
+)
 
 INVOICE_FIELDS = ["name", "activity_type", "qty", "rate", "uom"]
 
@@ -12,12 +16,13 @@ INVOICE_FIELDS = ["name", "activity_type", "qty", "rate", "uom"]
 def create_billing_transaction(client, activity_type, qty, source_doctype, source_name,
                                 item_code=None, uom="Per Unit", transaction_date=None,
                                 warehouse_job=None):
-    rate, _minimum = get_rate(client, activity_type, uom)
-    if not rate and not _minimum:
-        warn_if_rate_missing(client, activity_type, uom)
-        return None
     if not transaction_date:
         transaction_date = frappe.utils.today()
+    # The price of the day the work was done, also when it is entered later
+    rate, _minimum = get_rate(client, activity_type, uom, transaction_date)
+    if not rate and not _minimum:
+        warn_if_rate_missing(client, activity_type, uom, transaction_date)
+        return None
     bt = frappe.get_doc({
         "doctype": "Billing Transaction",
         "client": client,
@@ -92,14 +97,14 @@ def get_job_of_order(client_order):
     return client_order and frappe.db.get_value("Client Order", client_order, "warehouse_job")
 
 
-def warn_if_rate_missing(client, activity_type, uom):
+def warn_if_rate_missing(client, activity_type, uom, on_date=None):
     """Tell the user that completed work was not charged. Never blocks the work.
 
     A Rate Card line with rate 0 means the activity is free for this client, so it gives no warning.
     """
-    rate_card = get_active_rate_card(client)
+    rate_card = get_active_rate_card(client, on_date)
     if not rate_card:
-        reason = _("This client has no active Rate Card.")
+        reason = _("This client has no active Rate Card on {0}.").format(formatdate(on_date or today()))
     elif frappe.db.exists(
         "Rate Card Line", {"parent": rate_card, "activity_type": activity_type, "uom": uom}
     ):
@@ -151,15 +156,14 @@ def create_minimum_charge_top_ups(billing_period=None):
         # One client's bad data must not stop the others from being billed
         frappe.db.savepoint("minimum_charge")
         try:
-            top_up_client(client, totals, billing_period, month_end)
+            top_up_client(client, totals, billing_period, month, month_end)
         except Exception:
             frappe.db.rollback(save_point="minimum_charge")
             frappe.log_error(title=f"Minimum charge failed: {client} {billing_period}")
 
 
-def top_up_client(client, totals, billing_period, month_end):
-    # A card replaced since month end is already Expired, but it still set that month's prices
-    rate_card = get_active_rate_card(client, month_end) or get_active_rate_card(client, month_end, "Expired")
+def top_up_client(client, totals, billing_period, month, month_end):
+    rate_card = get_rate_card_of_month(client, month, month_end)
     if not rate_card:
         return
 

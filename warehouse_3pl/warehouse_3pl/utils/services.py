@@ -17,14 +17,14 @@ AUTOMATIC_CHARGES = {
 
 
 @frappe.whitelist()
-def get_available_services(client: str):
-    """Services on the client's active Rate Card that staff can tick."""
+def get_available_services(client: str, on_date: str | None = None):
+    """Services on the client's Rate Card of a date (default today) that staff can tick."""
     frappe.has_permission("Receiving", "read", throw=True)
-    return _get_services(client)
+    return _get_services(client, on_date)
 
 
-def _get_services(client):
-    rate_card = get_active_rate_card(client)
+def _get_services(client, on_date=None):
+    rate_card = get_active_rate_card(client, on_date)
     if not rate_card:
         return []
     lines = frappe.get_all(
@@ -33,9 +33,9 @@ def _get_services(client):
     return [line for line in lines if (line.activity_type, line.uom) not in AUTOMATIC_CHARGES]
 
 
-def set_services(doc, total_qty):
+def set_services(doc, total_qty, on_date=None):
     """Keep the document's service list equal to the Rate Card. Ticks and quantities are kept."""
-    available = {(line.activity_type, line.uom): line for line in _get_services(doc.client)}
+    available = {(line.activity_type, line.uom): line for line in _get_services(doc.client, on_date)}
     rows = []
     for row in doc.services:
         line = available.pop((row.activity_type, row.uom), None)

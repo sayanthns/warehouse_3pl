@@ -23,12 +23,14 @@ frappe.dom.set_style(`
     frappe.ui.form.on(doctype, {
         load_extra_services(frm) {
             const client = frm.doc.client;
+            // A Receiving is charged with the prices of its own date
+            const on_date = frm.doc.receiving_date;
             if (!client || !is_open(frm)) return;
             frappe.call({
                 method: 'warehouse_3pl.warehouse_3pl.utils.services.get_available_services',
-                args: { client },
+                args: { client, on_date },
                 callback(r) {
-                    if (frm.doc.client !== client) return;
+                    if (frm.doc.client !== client || frm.doc.receiving_date !== on_date) return;
                     const key = (row) => [row.activity_type, row.uom].join('|');
                     const available = r.message || [];
                     const offered = available.map(key);
@@ -66,6 +68,9 @@ frappe.dom.set_style(`
             frm.trigger('load_extra_services');
         },
         client(frm) {
+            frm.trigger('load_extra_services');
+        },
+        receiving_date(frm) {
             frm.trigger('load_extra_services');
         },
     });
