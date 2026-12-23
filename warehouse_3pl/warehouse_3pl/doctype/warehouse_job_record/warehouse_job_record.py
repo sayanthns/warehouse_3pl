@@ -1,5 +1,8 @@
 import frappe
+from frappe import _
 from frappe.model.document import Document
+
+from warehouse_3pl.warehouse_3pl.utils.billing import get_charges_on_job_invoices
 
 
 class WarehouseJobRecord(Document):
@@ -27,7 +30,16 @@ class WarehouseJobRecord(Document):
         self.balance_qty = total_in - total_out
 
     def calculate_pnl(self):
-        revenue = sum(row.amount or 0 for row in self.vouchers if row.voucher_type in ["Sales Invoice", "Billing Transaction"])
+        # An invoiced charge is already part of its invoice's amount
+        voucher_nos = {row.voucher_no for row in self.vouchers}
+        invoiced = {
+            charge for charge, invoice in get_charges_on_job_invoices(self.name).items() if invoice in voucher_nos
+        } if voucher_nos else set()
+        revenue = sum(
+            row.amount or 0 for row in self.vouchers
+            if row.voucher_type == "Sales Invoice"
+            or (row.voucher_type == "Billing Transaction" and row.voucher_no not in invoiced)
+        )
         cost = sum(row.amount or 0 for row in self.vouchers if row.voucher_type in ["Purchase Invoice", "Journal Entry"])
         self.total_revenue = revenue
         self.total_cost = cost
@@ -186,30 +198,44 @@ def make_delivery_note(job_name):
 
 @frappe.whitelist()
 def make_sales_invoice(job_name):
-    """Create a Sales Invoice from billing transactions linked to this job."""
+    """Create a Sales Invoice from this job's Billing Transactions that are not invoiced yet."""
     job = frappe.get_doc("Warehouse Job Record", job_name)
+    job.check_permission("read")
+    frappe.has_permission("Sales Invoice", "create", throw=True)
 
     si = frappe.new_doc("Sales Invoice")
     si.customer = job.client
     si.company = job.company
     si.custom_warehouse_job = job.name
 
-    # Get billing transactions for this job
-    bts = frappe.get_all("Billing Transaction",
-        filters={"warehouse_job": job_name},
-        fields=["name", "activity_type", "qty", "rate", "amount", "uom"])
+    charges = frappe.get_all("Billing Transaction",
+        filters={
+            "warehouse_job": job_name,
+            "invoiced": 0,
+            "sales_invoice": ("is", "not set"),
+            "qty": ("!=", 0),
+        },
+        fields=["name", "activity_type", "qty", "rate", "uom"],
+        order_by="transaction_date, creation")
+    income_account, cost_center = frappe.get_cached_value(
+        "Company", job.company, ["default_income_account", "cost_center"]) or (None, None)
 
-    for bt in bts:
+    for charge in charges:
         si.append("items", {
-            "item_name": bt.activity_type,
-            "description": f"{bt.activity_type} - {bt.qty} {bt.uom}",
-            "qty": bt.qty or 1,
-            "rate": bt.rate or 0,
+            "item_name": charge.activity_type,
+            "description": f"{charge.activity_type} - {charge.qty} {charge.uom}",
+            # ERPNext refuses a negative qty here, so a correction goes in with a negative rate.
+            # That needs "Allow Negative rates for Items" in Selling Settings.
+            "qty": abs(charge.qty),
+            "rate": (charge.rate or 0) * (-1 if charge.qty < 0 else 1),
             "uom": "Nos",
+            "income_account": income_account,
+            "cost_center": cost_center,
+            "custom_billing_transaction": charge.name,
         })
 
     if not si.items:
-        frappe.msgprint("No billing transactions found for this job. You can add items manually.")
+        frappe.msgprint(_("This job has no charges left to invoice. You can add items manually."))
 
     return si
 
@@ -223,8 +249,11 @@ def get_job_dashboard_data(job_name):
     rcv_count = frappe.db.count("Receiving", {"warehouse_job": job_name})
     order_count = frappe.db.count("Client Order", {"warehouse_job": job_name})
     billing_count = frappe.db.count("Billing Transaction", {"warehouse_job": job_name})
-    billing_total = frappe.db.get_value("Billing Transaction",
-        {"warehouse_job": job_name}, "sum(amount)") or 0
+    # An invoiced charge is already part of its invoice's amount
+    billing_filters = {"warehouse_job": job_name}
+    if on_invoices := get_charges_on_job_invoices(job_name):
+        billing_filters["name"] = ("not in", list(on_invoices))
+    billing_total = frappe.db.get_value("Billing Transaction", billing_filters, "sum(amount)") or 0
     dn_count = frappe.db.count("Delivery Note", {"custom_warehouse_job": job_name})
     si_count = frappe.db.count("Sales Invoice", {"custom_warehouse_job": job_name, "docstatus": ["in", [0, 1]]})
     pi_count = frappe.db.count("Purchase Invoice", {"custom_warehouse_job": job_name, "docstatus": ["in", [0, 1]]})

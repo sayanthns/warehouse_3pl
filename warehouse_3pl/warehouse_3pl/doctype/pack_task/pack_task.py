@@ -66,8 +66,9 @@ class PackTask(Document):
         self.db_set("delivery_note", dn.name)
 
     def _log_billing(self):
-        from warehouse_3pl.warehouse_3pl.utils.billing import create_billing_transaction
+        from warehouse_3pl.warehouse_3pl.utils.billing import create_billing_transaction, get_job_of_order
 
+        warehouse_job = get_job_of_order(self.client_order)
         total_packed = sum(row.qty for row in self.items)
         if total_packed > 0:
             create_billing_transaction(
@@ -77,6 +78,7 @@ class PackTask(Document):
                 source_doctype="Pack Task",
                 source_name=self.name,
                 uom="Per Unit",
+                warehouse_job=warehouse_job,
             )
         create_billing_transaction(
             client=self.client,
@@ -85,6 +87,7 @@ class PackTask(Document):
             source_doctype="Pack Task",
             source_name=self.name,
             uom="Per Order",
+            warehouse_job=warehouse_job,
         )
 
 

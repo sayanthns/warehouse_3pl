@@ -150,6 +150,14 @@ after_install = "warehouse_3pl.warehouse_3pl.custom_fields.setup.setup_custom_fi
 # 	}
 # }
 
+doc_events = {
+	"Sales Invoice": {
+		"validate": "warehouse_3pl.warehouse_3pl.utils.billing.validate_invoiced_charges",
+		"on_submit": "warehouse_3pl.warehouse_3pl.utils.billing.mark_charges_invoiced",
+		"on_cancel": "warehouse_3pl.warehouse_3pl.utils.billing.release_invoiced_charges",
+	}
+}
+
 # Scheduled Tasks
 # ---------------
 

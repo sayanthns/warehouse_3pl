@@ -32,6 +32,10 @@ def create_billing_transaction(client, activity_type, qty, source_doctype, sourc
     return bt.name
 
 
+def get_job_of_order(client_order):
+    return client_order and frappe.db.get_value("Client Order", client_order, "warehouse_job")
+
+
 def warn_if_rate_missing(client, activity_type, uom):
     """Tell the user that completed work was not charged. Never blocks the work.
 
@@ -132,3 +136,69 @@ def top_up_client(client, totals, billing_period, month_end):
             "qty": 1,
             "rate": shortfall,
         }).insert(ignore_permissions=True)
+
+
+def validate_invoiced_charges(doc, method=None):
+    """Sales Invoice validate: a charge can be on one invoice only, and only once."""
+    if doc.is_return:
+        return
+    get_charges_to_invoice(doc)
+
+
+def mark_charges_invoiced(doc, method=None):
+    """Sales Invoice on_submit."""
+    if doc.is_return:
+        return
+    # Locked, so two invoices submitted at the same moment cannot both bill a charge
+    for name in get_charges_to_invoice(doc, for_update=True):
+        frappe.db.set_value("Billing Transaction", name, {"invoiced": 1, "sales_invoice": doc.name})
+
+
+def release_invoiced_charges(doc, method=None):
+    """Sales Invoice on_cancel: the charges can be invoiced again."""
+    names = [row.get("custom_billing_transaction") for row in doc.items if row.get("custom_billing_transaction")]
+    if names:
+        frappe.db.set_value(
+            "Billing Transaction",
+            {"name": ("in", names), "sales_invoice": doc.name},
+            {"invoiced": 0, "sales_invoice": None},
+        )
+
+
+def get_charges_to_invoice(doc, for_update=False):
+    """Return the Billing Transactions on this invoice. Throws if one is already billed."""
+    names = []
+    for row in doc.items:
+        name = row.get("custom_billing_transaction")
+        if not name:
+            continue
+        if name in names:
+            frappe.throw(_("Row {0}: charge {1} is on this invoice twice. Remove one row.").format(row.idx, name))
+        names.append(name)
+
+        charge = frappe.db.get_value(
+            "Billing Transaction", name, ["invoiced", "sales_invoice"], as_dict=True, for_update=for_update
+        )
+        if charge and (charge.invoiced or charge.sales_invoice):
+            frappe.throw(
+                _("Row {0}: charge {1} is already invoiced{2}. Remove this row.").format(
+                    row.idx, name, f" ({charge.sales_invoice})" if charge.sales_invoice else ""
+                ),
+                title=_("Charge already invoiced"),
+            )
+    return names
+
+
+def get_charges_on_job_invoices(job_name):
+    """Return {Billing Transaction: Sales Invoice} for the job's draft and submitted invoices."""
+    invoices = frappe.get_all(
+        "Sales Invoice", {"custom_warehouse_job": job_name, "docstatus": ("<", 2)}, pluck="name"
+    )
+    if not invoices:
+        return {}
+    rows = frappe.get_all(
+        "Sales Invoice Item",
+        {"parent": ("in", invoices), "custom_billing_transaction": ("is", "set")},
+        ["custom_billing_transaction", "parent"],
+    )
+    return {row.custom_billing_transaction: row.parent for row in rows}

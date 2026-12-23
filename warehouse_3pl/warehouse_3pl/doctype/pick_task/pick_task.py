@@ -48,7 +48,7 @@ class PickTask(Document):
             pack_task.insert(ignore_permissions=True)
 
     def _log_billing(self):
-        from warehouse_3pl.warehouse_3pl.utils.billing import create_billing_transaction
+        from warehouse_3pl.warehouse_3pl.utils.billing import create_billing_transaction, get_job_of_order
 
         total_picked = sum((row.picked_qty or row.qty) for row in self.items)
         if total_picked > 0:
@@ -59,6 +59,7 @@ class PickTask(Document):
                 source_doctype="Pick Task",
                 source_name=self.name,
                 uom="Per Unit",
+                warehouse_job=get_job_of_order(self.client_order),
             )
 
 

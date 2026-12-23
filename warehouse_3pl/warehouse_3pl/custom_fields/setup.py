@@ -319,6 +319,19 @@ def get_custom_fields():
                 "options": "Warehouse Job Record",
             },
         ],
+        "Sales Invoice Item": [
+            {
+                "fieldname": "custom_billing_transaction",
+                "fieldtype": "Link",
+                "label": "Billing Transaction",
+                "insert_after": "description",
+                "options": "Billing Transaction",
+                "read_only": 1,
+                "print_hide": 1,
+                # Not copied to duplicates and credit notes. Amendments keep it.
+                "no_copy": 1,
+            },
+        ],
         "Purchase Invoice": [
             {
                 "fieldname": "custom_warehouse_job",
