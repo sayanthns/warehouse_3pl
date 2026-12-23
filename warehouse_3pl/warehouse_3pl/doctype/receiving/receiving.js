@@ -16,11 +16,11 @@ frappe.ui.form.on('Receiving', {
     asn(frm) {
         if (frm.doc.asn) {
             frappe.call({
-                method: 'frappe.client.get',
-                args: { doctype: 'ASN', name: frm.doc.asn },
+                method: 'warehouse_3pl.warehouse_3pl.doctype.asn.asn.make_receiving',
+                args: { source_name: frm.doc.asn },
                 callback: function(r) {
                     if (r.message) {
-                        var asn = r.message;
+                        var asn = r.message;  // quantities are in the stock unit
                         frm.set_value('client', asn.client);
                         if (asn.warehouse_job) {
                             frm.set_value('warehouse_job', asn.warehouse_job);
@@ -30,7 +30,7 @@ frappe.ui.form.on('Receiving', {
                             var child = frm.add_child('items');
                             child.item_code = row.item_code;
                             child.expected_qty = row.expected_qty;
-                            child.received_qty = row.expected_qty;
+                            child.received_qty = row.received_qty;
                             child.lot_no = row.lot_no || '';
                             child.condition = 'Good';
                         });

@@ -15,6 +15,7 @@ from frappe.utils.password import get_decrypted_password
 
 from warehouse_3pl import __version__
 from warehouse_3pl.warehouse_3pl.utils.services import _get_services
+from warehouse_3pl.warehouse_3pl.utils.uom import get_stock_qty
 
 OPERATOR = "Warehouse Operator"
 SUPERVISOR = "Warehouse Supervisor"
@@ -175,9 +176,16 @@ def _get_open_asns():
         order_by="expected_date",
         limit=LIST_LIMIT,
     )
-    totals = _get_line_totals("ASN Line", [asn.name for asn in asns], "expected_qty")
+    lines = frappe.get_all(
+        "ASN Line",
+        {"parent": ("in", [asn.name for asn in asns] or [""])},
+        ["parent", "item_code", "uom", "expected_qty"],
+    )
     for asn in asns:
-        asn.update(totals.get(asn.name, {}))
+        quantities = [
+            get_stock_qty(line.item_code, line.uom, line.expected_qty) for line in lines if line.parent == asn.name
+        ]
+        asn.update({"lines": len(quantities), "qty": sum(quantities)})
     return asns
 
 
@@ -436,21 +444,11 @@ def get_asn(name: str):
         "notes": asn.notes,
         "is_open": asn.docstatus == 1 and asn.status in ("Confirmed", "Receiving"),
         "items": [
-            {**items[row.item_code], "expected_qty": _get_stock_qty(row), "lot_no": row.lot_no}
+            {**items[row.item_code], "expected_qty": get_stock_qty(row.item_code, row.uom, row.expected_qty), "lot_no": row.lot_no}
             for row in asn.items
         ],
         "services": _get_service_choices(asn.client),
     }
-
-
-def _get_stock_qty(row):
-    """Expected quantity in the item's stock unit, which is what staff count."""
-    if not row.uom or row.uom == frappe.get_cached_value("Item", row.item_code, "stock_uom"):
-        return row.expected_qty
-    factor = frappe.db.get_value(
-        "UOM Conversion Detail", {"parent": row.item_code, "uom": row.uom}, "conversion_factor"
-    )
-    return flt(row.expected_qty * (factor or 1), 3)
 
 
 @frappe.whitelist(methods=["POST"])

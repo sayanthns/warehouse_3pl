@@ -1,6 +1,8 @@
 import frappe
 from frappe.model.document import Document
 
+from warehouse_3pl.warehouse_3pl.utils.uom import get_stock_qty
+
 
 class Wave(Document):
     def validate(self):
@@ -52,7 +54,7 @@ class Wave(Document):
             allocations = allocate_stock(
                 client=order.client,
                 item_code=line.item_code,
-                qty=line.qty,
+                qty=get_stock_qty(line.item_code, line.uom, line.qty),
                 temperature_zone=temp_zone,
                 lot_preference=line.lot_preference,
             )

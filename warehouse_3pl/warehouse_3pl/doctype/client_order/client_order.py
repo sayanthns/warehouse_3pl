@@ -1,6 +1,8 @@
 import frappe
 from frappe.model.document import Document
 
+from warehouse_3pl.warehouse_3pl.utils.uom import get_stock_qty, validate_line_units
+
 
 class ClientOrder(Document):
     def validate(self):
@@ -25,22 +27,25 @@ class ClientOrder(Document):
         for row in self.items:
             if row.qty <= 0:
                 frappe.throw(f"Row {row.idx}: Qty must be greater than 0")
+        validate_line_units(self)
 
     def allocate_inventory(self):
         from warehouse_3pl.warehouse_3pl.utils.allocation_engine import allocate_stock
         temp_zone = frappe.db.get_value("Customer", self.client, "default_temp_zone")
+        fully_allocated = True
         for row in self.items:
+            stock_qty = get_stock_qty(row.item_code, row.uom, row.qty)
             allocations = allocate_stock(
                 client=self.client,
                 item_code=row.item_code,
-                qty=row.qty,
+                qty=stock_qty,
                 temperature_zone=temp_zone,
                 lot_preference=row.lot_preference,
             )
             allocated = sum(a["qty"] for a in allocations)
             frappe.db.set_value("Client Order Line", row.name, "allocated_qty", allocated)
+            fully_allocated = fully_allocated and allocated >= stock_qty
         self.reload()
-        fully_allocated = all(row.allocated_qty >= row.qty for row in self.items)
         if fully_allocated:
             self.db_set("status", "Allocated")
         else:

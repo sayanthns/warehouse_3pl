@@ -4,6 +4,8 @@
 import frappe
 from frappe import _
 
+from warehouse_3pl.warehouse_3pl.utils.uom import get_stock_qty
+
 
 def execute(filters=None):
     columns = get_columns()
@@ -72,6 +74,7 @@ def get_data(filters):
             line.item_code AS supplier_item_code,
             item.item_name AS item_description,
             line.expected_qty AS quantity,
+            line.uom AS uom,
             line.lot_no AS shipset,
             asn.status AS status_message,
             rcv.name AS grn_number
@@ -83,4 +86,7 @@ def get_data(filters):
         ORDER BY asn.expected_date DESC, asn.name, line.idx
     """
 
-    return frappe.db.sql(query, params, as_dict=True)
+    rows = frappe.db.sql(query, params, as_dict=True)
+    for row in rows:
+        row.quantity = get_stock_qty(row.supplier_item_code, row.uom, row.quantity)
+    return rows
