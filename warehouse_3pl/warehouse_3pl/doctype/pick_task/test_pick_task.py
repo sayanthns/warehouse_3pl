@@ -134,12 +134,12 @@ class TestPickTask(FrappeTestCase):
         pack_tasks = frappe.get_all("Pack Task", filters={"pick_task": pick.name})
         self.assertTrue(len(pack_tasks) > 0)
 
-    # Test 4: Complete -> updates order status to Packing
-    def test_complete_updates_order_status_to_packing(self):
+    # Test 4: Complete -> updates order status to Picked
+    def test_complete_updates_order_status_to_picked(self):
         wh = _get_company_warehouse()
         _add_stock(_ITEM, 100, wh)
         order = _make_client_order()
         pick = _make_pick_task(order.name, warehouse=wh)
         pick.complete()
         order.reload()
-        self.assertEqual(order.status, "Packing")
+        self.assertEqual(order.status, "Picked")

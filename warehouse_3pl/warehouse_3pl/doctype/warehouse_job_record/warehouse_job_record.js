@@ -13,6 +13,7 @@ frappe.ui.form.on('Warehouse Job Record', {
                 callback: function(r) {
                     if (r.message) {
                         render_overview(frm, r.message);
+                        update_stock_movements(frm, r.message);
                     }
                 }
             });
@@ -124,16 +125,6 @@ frappe.ui.form.on('Warehouse Job Record', {
                 });
             });
         }
-
-        // === AUTO-FETCH STOCK MOVEMENTS on first load if empty ===
-        if (!frm.is_new() && !frm.__stock_fetched) {
-            frm.__stock_fetched = true;
-            if (!frm.doc.stock_movements || frm.doc.stock_movements.length === 0) {
-                frm.call('fetch_stock_movements').then(() => {
-                    frm.reload_doc();
-                });
-            }
-        }
     },
 
     client(frm) {
@@ -148,82 +139,138 @@ frappe.ui.form.on('Warehouse Job Record', {
     }
 });
 
-function render_overview(frm, data) {
-    var status_colors = {
-        'Created': '#6c757d',
-        'Confirmed': '#0d6efd',
-        'In Progress': '#fd7e14',
-        'Invoiced': '#6f42c1',
-        'Completed': '#198754',
-        'Closed': '#495057',
-        'Cancelled': '#dc3545',
-    };
-    var status_color = status_colors[data.job_status] || '#6c757d';
-    var gp_pct = data.total_revenue > 0 ? ((data.gross_profit / data.total_revenue) * 100).toFixed(1) : '0.0';
-    var gp_color = data.gross_profit >= 0 ? '#198754' : '#dc3545';
-
-    var html = `
-    <div style="padding: 24px 20px;">
-        <!-- Header -->
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:28px; padding-bottom:16px; border-bottom:1px solid #eee;">
-            <div>
-                <h3 style="margin:0 0 6px 0; font-size:20px;">${data.client_name || data.client}</h3>
-                <span style="color:#6c757d; font-size:13px;">${frm.doc.name} &middot; ${data.date}</span>
-            </div>
-            <span style="background:${status_color}; color:#fff; padding:7px 18px; border-radius:20px; font-weight:600; font-size:13px;">
-                ${data.job_status}
-            </span>
-        </div>
-
-        <!-- KPI Cards -->
-        <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:16px; margin-bottom:28px;">
-            <div style="background:#f8f9fa; border-radius:10px; padding:20px 16px; text-align:center; border-left:4px solid #0d6efd;">
-                <div style="font-size:26px; font-weight:700; color:#0d6efd;">${data.total_in_qty}</div>
-                <div style="color:#6c757d; font-size:12px; margin-top:6px; text-transform:uppercase; letter-spacing:0.5px;">Stock In</div>
-            </div>
-            <div style="background:#f8f9fa; border-radius:10px; padding:20px 16px; text-align:center; border-left:4px solid #fd7e14;">
-                <div style="font-size:26px; font-weight:700; color:#fd7e14;">${data.total_out_qty}</div>
-                <div style="color:#6c757d; font-size:12px; margin-top:6px; text-transform:uppercase; letter-spacing:0.5px;">Stock Out</div>
-            </div>
-            <div style="background:#f8f9fa; border-radius:10px; padding:20px 16px; text-align:center; border-left:4px solid #198754;">
-                <div style="font-size:26px; font-weight:700; color:#198754;">${format_currency(data.total_revenue)}</div>
-                <div style="color:#6c757d; font-size:12px; margin-top:6px; text-transform:uppercase; letter-spacing:0.5px;">Revenue</div>
-            </div>
-            <div style="background:#f8f9fa; border-radius:10px; padding:20px 16px; text-align:center; border-left:4px solid ${gp_color};">
-                <div style="font-size:26px; font-weight:700; color:${gp_color};">${format_currency(data.gross_profit)}</div>
-                <div style="color:#6c757d; font-size:12px; margin-top:6px; text-transform:uppercase; letter-spacing:0.5px;">Gross Profit (${gp_pct}%)</div>
-            </div>
-        </div>
-
-        <!-- Linked Document Badges -->
-        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:24px;">
-            ${make_badge('ASN', data.counts.asn, '#0d6efd', 'ASN', {warehouse_job: frm.doc.name})}
-            ${make_badge('Receiving', data.counts.receiving, '#198754', 'Receiving', {warehouse_job: frm.doc.name})}
-            ${make_badge('Orders', data.counts.client_order, '#fd7e14', 'Client Order', {warehouse_job: frm.doc.name})}
-            ${make_badge('Billing', data.counts.billing, '#6f42c1', 'Billing Transaction', {warehouse_job: frm.doc.name})}
-            ${make_badge('Delivery Notes', data.counts.delivery_note, '#dc3545', 'Delivery Note', {custom_warehouse_job: frm.doc.name})}
-            ${make_badge('Invoices', data.counts.sales_invoice, '#20c997', 'Sales Invoice', {custom_warehouse_job: frm.doc.name})}
-            ${make_badge('Purchases', data.counts.purchase_invoice, '#e83e8c', 'Purchase Invoice', {custom_warehouse_job: frm.doc.name})}
-            ${make_badge('Expenses', data.counts.journal_entry, '#6610f2', 'Journal Entry', {custom_warehouse_job: frm.doc.name})}
-        </div>
-
-        <!-- Balance Bar -->
-        <div style="padding:16px 20px; background:linear-gradient(135deg, #e8f5e9, #f1f8e9); border-radius:10px; display:flex; justify-content:space-between; align-items:center;">
-            <span style="font-weight:600; color:#2e7d32; font-size:14px;">Balance in Warehouse</span>
-            <span style="font-size:20px; font-weight:700; color:#198754;">${data.balance_qty} units</span>
-        </div>
-    </div>`;
-
-    if (frm.fields_dict.overview_html) {
-        frm.fields_dict.overview_html.$wrapper.html(html);
-    }
+// Fetches again when goods moved since the last fetch. Once per set of totals, so a failed fetch cannot loop.
+function update_stock_movements(frm, data) {
+    const totals = [frm.doc.name, data.total_in_qty, data.total_out_qty].join('|');
+    if (!data.stock_movements_outdated || frm.__stock_fetched_for === totals) return;
+    if (frm.is_dirty() || !frm.has_perm('write')) return;
+    frm.__stock_fetched_for = totals;
+    frm.call('fetch_stock_movements').then(() => frm.reload_doc());
 }
 
-function make_badge(label, count, color, doctype, filters) {
-    var filter_str = Object.entries(filters).map(([k,v]) => k + '=' + encodeURIComponent(v)).join('&');
-    return `<a href="/app/${frappe.router.slug(doctype)}?${filter_str}"
-        style="display:inline-flex; align-items:center; gap:6px; padding:6px 14px; background:#fff; border:1px solid #dee2e6; border-radius:20px; text-decoration:none; color:#333; font-size:13px;">
-        <span style="background:${color}; color:#fff; border-radius:50%; width:22px; height:22px; display:inline-flex; align-items:center; justify-content:center; font-size:11px; font-weight:700;">${count}</span>
-        ${label}
-    </a>`;
+const JOB_STATUS_COLORS = {
+    'Created': 'gray',
+    'Confirmed': 'blue',
+    'In Progress': 'orange',
+    'Invoiced': 'purple',
+    'Completed': 'green',
+    'Closed': 'gray',
+    'Cancelled': 'red',
+};
+
+const ORDER_STATUS_COLORS = {
+    'Draft': 'gray',
+    'Confirmed': 'blue',
+    'Allocated': 'cyan',
+    'Picking': 'yellow',
+    'Picked': 'orange',
+    'Packing': 'yellow',
+    'Packed': 'purple',
+    'Shipped': 'green',
+    'Closed': 'gray',
+};
+
+// Styles are in warehouse_job_record.css. They use the desk theme's own colours.
+function render_overview(frm, data) {
+    const esc = frappe.utils.escape_html;
+    const qty = (value) => format_number(flt(value), null, Number.isInteger(flt(value)) ? 0 : 2);
+    const money = (value) => `<bdi>${format_currency(value, data.currency)}</bdi>`;
+    const pill = (status, colors) =>
+        `<span class="indicator-pill no-indicator-dot ${colors[status] || 'gray'}">${esc(__(status))}</span>`;
+    const margin = data.total_revenue > 0 ? (data.gross_profit / data.total_revenue) * 100 : null;
+
+    const figures = [
+        [__('Revenue'), money(data.total_revenue), __('Charges and invoices, without VAT')],
+        [__('Cost'), money(data.total_cost), __('Purchase invoices and expenses')],
+        [
+            __('Gross profit'),
+            money(data.gross_profit),
+            margin === null ? __('No revenue yet') : __('{0}% margin', [format_number(margin, null, 1)]),
+            data.gross_profit < 0 ? 'is-loss' : 'is-profit',
+        ],
+        [
+            __('Still to invoice'),
+            money(data.to_invoice),
+            data.to_invoice ? __('Use Create, Sales Invoice') : __('Nothing waiting'),
+        ],
+    ].map(([label, value, note, state]) => `
+        <div class="wjr-figure ${state || ''}">
+            <div class="wjr-label">${label}</div>
+            <div class="wjr-value">${value}</div>
+            <div class="wjr-note">${note}</div>
+        </div>`).join('');
+
+    const received = flt(data.progress.received);
+    const steps = [
+        [__('Received'), data.progress.received],
+        [__('Put away'), data.progress.put_away],
+        [__('Picked'), data.progress.picked],
+        [__('Packed'), data.progress.packed],
+        [__('Shipped'), data.progress.shipped],
+    ].map(([label, value]) => {
+        const share = received ? Math.min(flt(value) / received, 1) : 0;
+        return `
+        <li class="wjr-step ${flt(value) ? '' : 'is-empty'}">
+            <div class="wjr-label">${label}</div>
+            <div class="wjr-step-value">${qty(value)}</div>
+            <div class="wjr-track"><span style="transform: scaleX(${share})"></span></div>
+        </li>`;
+    }).join('');
+
+    const orders = data.orders.length
+        ? data.orders.map((order) => `
+            <a class="wjr-row" href="/app/client-order/${encodeURIComponent(order.name)}">
+                <span class="wjr-row-main">${esc(order.name)}</span>
+                <span class="wjr-row-date">${order.order_date ? frappe.datetime.str_to_user(order.order_date) : ''}</span>
+                ${pill(order.status, ORDER_STATUS_COLORS)}
+            </a>`).join('')
+        : `<div class="wjr-none">${__('No client orders yet')}</div>`;
+
+    const own = { warehouse_job: frm.doc.name };
+    const linked = { custom_warehouse_job: frm.doc.name };
+    const documents = [
+        [__('ASN'), data.counts.asn, 'ASN', own],
+        [__('Receiving'), data.counts.receiving, 'Receiving', own],
+        [__('Client orders'), data.counts.client_order, 'Client Order', own],
+        [__('Delivery notes'), data.counts.delivery_note, 'Delivery Note', linked],
+        [__('Billing charges'), data.counts.billing, 'Billing Transaction', own],
+        [__('Sales invoices'), data.counts.sales_invoice, 'Sales Invoice', linked],
+        [__('Purchase invoices'), data.counts.purchase_invoice, 'Purchase Invoice', linked],
+        [__('Expenses'), data.counts.journal_entry, 'Journal Entry', linked],
+    ].map(([label, count, doctype, filters]) => `
+        <a class="wjr-doc ${count ? '' : 'is-empty'}" href="/app/${frappe.router.slug(doctype)}?${new URLSearchParams(filters)}">
+            <span>${label}</span><strong>${count}</strong>
+        </a>`).join('');
+
+    frm.fields_dict.overview_html.$wrapper.html(`
+        <div class="wjr">
+            <header class="wjr-head">
+                <div>
+                    <h3>${esc(data.client_name || data.client)}</h3>
+                    <div class="wjr-note">${__('Opened {0}', [frappe.datetime.str_to_user(data.date)])}</div>
+                </div>
+                ${pill(data.job_status, JOB_STATUS_COLORS)}
+            </header>
+
+            <section class="wjr-figures">${figures}</section>
+
+            <section class="wjr-panel">
+                <div class="wjr-panel-head">
+                    <h4>${__('Goods')}</h4>
+                    <div class="wjr-balance">${__('In warehouse')} <strong>${qty(received - flt(data.progress.shipped))}</strong></div>
+                </div>
+                <ol class="wjr-steps">${steps}</ol>
+            </section>
+
+            <div class="wjr-columns">
+                <section class="wjr-panel">
+                    <h4>${__('Latest orders')}</h4>
+                    ${orders}
+                </section>
+                <section class="wjr-panel">
+                    <h4>${__('Documents')}</h4>
+                    <div class="wjr-docs">${documents}</div>
+                </section>
+            </div>
+        </div>`);
 }

@@ -71,5 +71,6 @@ class Wave(Document):
 @frappe.whitelist()
 def release_wave(wave_name):
     wave = frappe.get_doc("Wave", wave_name)
+    wave.check_permission("write")
     wave.release()
     frappe.db.commit()

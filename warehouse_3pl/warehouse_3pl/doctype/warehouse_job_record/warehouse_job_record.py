@@ -1,8 +1,13 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import flt
 
-from warehouse_3pl.warehouse_3pl.utils.billing import get_charges_on_job_invoices
+from warehouse_3pl.warehouse_3pl.utils.billing import (
+    INVOICE_FIELDS,
+    build_invoice,
+    get_charges_on_job_invoices,
+)
 
 
 class WarehouseJobRecord(Document):
@@ -67,13 +72,13 @@ class WarehouseJobRecord(Document):
         # Sales Invoices (submitted and draft)
         sis = frappe.get_all("Sales Invoice",
             filters={"custom_warehouse_job": self.name, "docstatus": ["in", [0, 1]]},
-            fields=["name", "posting_date", "grand_total", "customer"])
+            fields=["name", "posting_date", "base_net_total", "customer"])
         for si in sis:
             self.append("vouchers", {
                 "voucher_type": "Sales Invoice",
                 "voucher_no": si.name,
                 "voucher_date": si.posting_date,
-                "amount": si.grand_total or 0,
+                "amount": si.base_net_total or 0,
                 "party": si.customer,
                 "party_type": "Customer",
             })
@@ -81,13 +86,13 @@ class WarehouseJobRecord(Document):
         # Purchase Invoices (submitted and draft)
         pis = frappe.get_all("Purchase Invoice",
             filters={"custom_warehouse_job": self.name, "docstatus": ["in", [0, 1]]},
-            fields=["name", "posting_date", "grand_total", "supplier"])
+            fields=["name", "posting_date", "base_net_total", "supplier"])
         for pi in pis:
             self.append("vouchers", {
                 "voucher_type": "Purchase Invoice",
                 "voucher_no": pi.name,
                 "voucher_date": pi.posting_date,
-                "amount": pi.grand_total or 0,
+                "amount": pi.base_net_total or 0,
                 "party": pi.supplier,
                 "party_type": "Supplier",
             })
@@ -203,11 +208,6 @@ def make_sales_invoice(job_name):
     job.check_permission("read")
     frappe.has_permission("Sales Invoice", "create", throw=True)
 
-    si = frappe.new_doc("Sales Invoice")
-    si.customer = job.client
-    si.company = job.company
-    si.custom_warehouse_job = job.name
-
     charges = frappe.get_all("Billing Transaction",
         filters={
             "warehouse_job": job_name,
@@ -215,24 +215,9 @@ def make_sales_invoice(job_name):
             "sales_invoice": ("is", "not set"),
             "qty": ("!=", 0),
         },
-        fields=["name", "activity_type", "qty", "rate", "uom"],
+        fields=INVOICE_FIELDS,
         order_by="transaction_date, creation")
-    income_account, cost_center = frappe.get_cached_value(
-        "Company", job.company, ["default_income_account", "cost_center"]) or (None, None)
-
-    for charge in charges:
-        si.append("items", {
-            "item_name": charge.activity_type,
-            "description": f"{charge.activity_type} - {charge.qty} {charge.uom}",
-            # ERPNext refuses a negative qty here, so a correction goes in with a negative rate.
-            # That needs "Allow Negative rates for Items" in Selling Settings.
-            "qty": abs(charge.qty),
-            "rate": (charge.rate or 0) * (-1 if charge.qty < 0 else 1),
-            "uom": "Nos",
-            "income_account": income_account,
-            "cost_center": cost_center,
-            "custom_billing_transaction": charge.name,
-        })
+    si = build_invoice(charges, job.client, job.company, job.name)
 
     if not si.items:
         frappe.msgprint(_("This job has no charges left to invoice. You can add items manually."))
@@ -244,6 +229,7 @@ def make_sales_invoice(job_name):
 def get_job_dashboard_data(job_name):
     """API for the overview dashboard. Calculates live stock from linked docs."""
     job = frappe.get_doc("Warehouse Job Record", job_name)
+    job.check_permission("read")
 
     asn_count = frappe.db.count("ASN", {"warehouse_job": job_name})
     rcv_count = frappe.db.count("Receiving", {"warehouse_job": job_name})
@@ -254,16 +240,17 @@ def get_job_dashboard_data(job_name):
     if on_invoices := get_charges_on_job_invoices(job_name):
         billing_filters["name"] = ("not in", list(on_invoices))
     billing_total = frappe.db.get_value("Billing Transaction", billing_filters, "sum(amount)") or 0
+    to_invoice = frappe.db.get_value("Billing Transaction", {**billing_filters, "invoiced": 0}, "sum(amount)") or 0
     dn_count = frappe.db.count("Delivery Note", {"custom_warehouse_job": job_name})
     si_count = frappe.db.count("Sales Invoice", {"custom_warehouse_job": job_name, "docstatus": ["in", [0, 1]]})
     pi_count = frappe.db.count("Purchase Invoice", {"custom_warehouse_job": job_name, "docstatus": ["in", [0, 1]]})
     je_count = frappe.db.count("Journal Entry", {"custom_warehouse_job": job_name, "docstatus": ["in", [0, 1]]})
 
-    # Live P&L from submitted and draft docs
+    # Live P&L from submitted and draft docs, without VAT like the charges
     si_total = frappe.db.get_value("Sales Invoice",
-        {"custom_warehouse_job": job_name, "docstatus": ["in", [0, 1]]}, "sum(grand_total)") or 0
+        {"custom_warehouse_job": job_name, "docstatus": ["in", [0, 1]]}, "sum(base_net_total)") or 0
     pi_total = frappe.db.get_value("Purchase Invoice",
-        {"custom_warehouse_job": job_name, "docstatus": ["in", [0, 1]]}, "sum(grand_total)") or 0
+        {"custom_warehouse_job": job_name, "docstatus": ["in", [0, 1]]}, "sum(base_net_total)") or 0
     je_total = frappe.db.get_value("Journal Entry",
         {"custom_warehouse_job": job_name, "docstatus": ["in", [0, 1]]}, "sum(total_debit)") or 0
 
@@ -282,6 +269,8 @@ def get_job_dashboard_data(job_name):
             rcv_name
         )
         total_in += (qty[0][0] or 0) if qty else 0
+
+    submitted_in = total_in
 
     # Also count from submitted receivings without docstatus filter (Draft receivings)
     if not total_in:
@@ -317,6 +306,16 @@ def get_job_dashboard_data(job_name):
         "total_in_qty": total_in,
         "total_out_qty": total_out,
         "balance_qty": balance,
+        # The Stock Movements table is a stored copy, so it misses stock moved after it was fetched
+        "stock_movements_outdated": (flt(submitted_in, 3), flt(total_out, 3))
+            != (flt(job.total_in_qty, 3), flt(job.total_out_qty, 3)),
+        "progress": get_job_progress(job_name, submitted_in, total_out),
+        "orders": frappe.get_all("Client Order",
+            filters={"warehouse_job": job_name, "docstatus": ("<", 2)},
+            fields=["name", "status", "order_date", "ship_by_date"],
+            order_by="order_date desc, creation desc", limit=5),
+        "currency": frappe.get_cached_value("Company", job.company, "default_currency") if job.company else None,
+        "to_invoice": to_invoice,
         "total_revenue": total_revenue,
         "total_cost": total_cost,
         "gross_profit": gross_profit,
@@ -330,4 +329,27 @@ def get_job_dashboard_data(job_name):
             "purchase_invoice": pi_count,
             "journal_entry": je_count,
         }
+    }
+
+
+def get_job_progress(job_name, received, shipped):
+    """Units that finished each warehouse step of the job."""
+    def total(doctype, qty_field, filters):
+        names = frappe.get_all(doctype, filters, pluck="name")
+        if not names:
+            return 0
+        return frappe.db.get_value(f"{doctype} Line", {"parent": ("in", names)}, f"sum({qty_field})") or 0
+
+    receivings = frappe.get_all("Receiving", {"warehouse_job": job_name, "docstatus": 1}, pluck="name")
+    orders = frappe.get_all("Client Order", {"warehouse_job": job_name, "docstatus": ("<", 2)}, pluck="name")
+    put_away = frappe.db.get_value(
+        "Putaway Task", {"receiving_ref": ("in", receivings), "status": "Complete"}, "sum(qty)"
+    ) if receivings else 0
+    done = {"client_order": ("in", orders), "status": "Complete"}
+    return {
+        "received": received,
+        "put_away": put_away or 0,
+        "picked": total("Pick Task", "picked_qty", done) if orders else 0,
+        "packed": total("Pack Task", "qty", done) if orders else 0,
+        "shipped": shipped,
     }

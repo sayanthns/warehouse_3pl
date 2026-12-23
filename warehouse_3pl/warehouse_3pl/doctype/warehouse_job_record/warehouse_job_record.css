@@ -1,0 +1,62 @@
+/* Overview tab of the Warehouse Job Record. Colours come from the desk theme, so dark mode follows. */
+.wjr { display: grid; gap: 16px; padding: 20px 4px 8px; color: var(--text-color); }
+.wjr h3, .wjr h4 { margin: 0; color: var(--heading-color); overflow-wrap: anywhere; }
+.wjr h3 { font-size: 20px; font-weight: 600; }
+.wjr h4 { font-size: 14px; font-weight: 600; }
+.wjr-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.wjr .indicator-pill { flex-shrink: 0; white-space: nowrap; }
+.wjr-label { font-size: 13px; color: var(--text-muted); }
+.wjr-note { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+
+.wjr-figures {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius-lg);
+    background: var(--card-bg);
+    overflow: hidden;
+}
+.wjr-figure { padding: 18px 20px; min-width: 0; box-shadow: 1px 0 0 var(--border-color), 0 1px 0 var(--border-color); }
+.wjr-value {
+    margin-top: 6px;
+    font-size: 22px;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--heading-color);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.wjr-figure.is-profit .wjr-value { color: var(--green-600); }
+.wjr-figure.is-loss .wjr-value { color: var(--red-600); }
+
+.wjr-panel { padding: 18px 20px; border: 1px solid var(--border-color); border-radius: var(--border-radius-lg); background: var(--card-bg); min-width: 0; }
+.wjr-panel-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.wjr-balance { font-size: 13px; color: var(--text-muted); }
+.wjr-balance strong { margin-inline-start: 6px; font-size: 16px; font-weight: 600; color: var(--heading-color); font-variant-numeric: tabular-nums; }
+
+.wjr-steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; }
+.wjr-step-value { margin: 2px 0 10px; font-size: 18px; font-weight: 600; color: var(--heading-color); font-variant-numeric: tabular-nums; }
+.wjr-step.is-empty .wjr-step-value { color: var(--text-muted); font-weight: 400; }
+.wjr-track { height: 6px; border-radius: 3px; background: var(--border-color); overflow: hidden; }
+.wjr-track span { display: block; height: 100%; background: var(--progress-bar-bg, var(--primary)); transform-origin: left; }
+/* The standard dark theme has a dark grey primary, which does not show on the track */
+[data-theme="dark"] .wjr-track span { background: var(--heading-color); }
+[dir="rtl"] .wjr-track span { transform-origin: right; }
+
+.wjr-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.wjr-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border-color); color: var(--text-color); }
+.wjr-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.wjr-row-main { font-weight: 500; }
+.wjr-row-date { margin-inline-start: auto; font-size: 12px; color: var(--text-muted); }
+.wjr-none { margin-top: 12px; font-size: 13px; color: var(--text-muted); }
+.wjr-docs { margin-top: 6px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+.wjr-doc { display: flex; justify-content: space-between; padding: 9px 0; border-bottom: 1px solid var(--border-color); color: var(--text-color); }
+.wjr-doc strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.wjr-doc.is-empty, .wjr-doc.is-empty strong { color: var(--text-muted); font-weight: 400; }
+.wjr-doc:nth-last-child(-n + 2) { border-bottom: 0; }
+.wjr a:hover { color: var(--primary); text-decoration: none; }
+.wjr a:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
+
+@media (max-width: 600px) {
+    .wjr-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

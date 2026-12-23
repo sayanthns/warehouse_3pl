@@ -12,11 +12,14 @@
   "client",
   "status",
   "column_break_1",
+  "assigned_to",
   "packed_by",
   "total_weight_kg",
   "carton_count",
   "section_items",
   "items",
+  "section_services",
+  "services",
   "section_references",
   "delivery_note"
  ],
@@ -60,11 +63,18 @@
    "default": "Pending",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "read_only": 1
   },
   {
    "fieldname": "column_break_1",
    "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "assigned_to",
+   "fieldtype": "Link",
+   "label": "Assigned To",
+   "options": "User"
   },
   {
    "fieldname": "packed_by",
@@ -95,6 +105,18 @@
    "reqd": 1
   },
   {
+   "fieldname": "section_services",
+   "fieldtype": "Section Break",
+   "label": "Extra Services"
+  },
+  {
+   "fieldname": "services",
+   "fieldtype": "Table",
+   "label": "Services",
+   "options": "Warehouse Service Line",
+   "description": "Tick what was done. Services and rates come from the client's active Rate Card, and each ticked service is charged automatically."
+  },
+  {
    "fieldname": "section_references",
    "fieldtype": "Section Break",
    "label": "References",
@@ -109,7 +131,7 @@
   }
  ],
  "links": [],
- "modified": "2026-03-30 00:00:00.000000",
+ "modified": "2026-12-23 09:30:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse 3PL",
  "name": "Pack Task",
@@ -126,6 +148,21 @@
    "report": 1,
    "role": "System Manager",
    "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Warehouse Operator",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Warehouse Supervisor",
    "write": 1
   }
  ],

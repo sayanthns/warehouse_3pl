@@ -1,0 +1,21 @@
+/* Cobalt: palette, faces and radius. The label pair is the yellow of a printed rack label. */
+:root {
+  color-scheme: light;
+  --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px;
+  --text-sm: 0.9375rem; --text-md: 1.0625rem; --text-lg: 1.25rem; --text-xl: 1.5rem; --text-2xl: 2.125rem; --text-3xl: 2.75rem;
+  --dur-micro: 120ms;
+  --color-paper: oklch(98.6% 0.005 250); --color-paper-2: oklch(96.2% 0.008 252); --color-paper-3: oklch(93% 0.011 252);
+  --color-ink: oklch(21% 0.028 262); --color-ink-2: oklch(40% 0.022 260);
+  --color-rule: oklch(88% 0.009 252); --color-rule-2: oklch(62% 0.018 252);
+  --color-card: oklch(100% 0 0); --color-label: oklch(87% 0.17 92); --color-label-ink: oklch(21% 0.028 262);
+  --color-accent: oklch(46.7% 0.185 263); --color-accent-ink: oklch(98.6% 0.005 250); --color-accent-wash: oklch(95% 0.028 256); --color-focus: oklch(46.7% 0.185 263);
+  --color-error: oklch(47% 0.18 27); --color-error-wash: oklch(95% 0.03 27);
+  --color-warn: oklch(43% 0.1 65); --color-warn-wash: oklch(95% 0.05 85);
+  --color-success: oklch(42% 0.11 150); --color-success-wash: oklch(95% 0.04 150);
+  --color-scrim: oklch(21% 0.028 262 / 0.5);
+  --font-display: "Familjen Grotesk", system-ui, sans-serif; --font-body: "IBM Plex Sans", system-ui, sans-serif;
+  --radius-xs: 4px; --radius: 10px; --radius-card: 14px; --radius-sheet: 20px;
+  /* Gloves: larger than a usual phone control */
+  --tap: 52px;
+  --screen: 40rem; --gutter: 16px;
+}

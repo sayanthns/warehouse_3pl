@@ -23,7 +23,7 @@ frappe.ui.form.on('Client Order', {
                 });
             }, __('Actions'));
         }
-        if (['Picking','Packing','Shipped'].includes(frm.doc.status)) {
+        if (['Picking','Picked','Packing','Packed','Shipped'].includes(frm.doc.status)) {
             frm.add_custom_button(__('Pick Tasks'), function() {
                 frappe.set_route('List', 'Pick Task', {client_order: frm.doc.name});
             }, __('View'));

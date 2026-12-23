@@ -18,9 +18,12 @@
   "amended_from",
   "section_items",
   "items",
+  "section_services",
+  "services",
   "section_references",
   "stock_entry",
-  "billing_transaction"
+  "billing_transaction",
+  "mobile_request_id"
  ],
  "fields": [
   {
@@ -111,6 +114,18 @@
    "reqd": 1
   },
   {
+   "fieldname": "section_services",
+   "fieldtype": "Section Break",
+   "label": "Extra Services"
+  },
+  {
+   "fieldname": "services",
+   "fieldtype": "Table",
+   "label": "Services",
+   "options": "Warehouse Service Line",
+   "description": "Tick what was done. Services and rates come from the client's active Rate Card, and each ticked service is charged automatically."
+  },
+  {
    "fieldname": "section_references",
    "fieldtype": "Section Break",
    "label": "References",
@@ -130,11 +145,21 @@
    "label": "Billing Transaction",
    "read_only": 1,
    "allow_on_submit": 1
+  },
+  {
+   "fieldname": "mobile_request_id",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Mobile Request ID",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1,
+   "unique": 1
   }
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-03-30 00:00:00.000000",
+ "modified": "2026-12-23 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse 3PL",
  "name": "Receiving",
@@ -152,6 +177,25 @@
    "report": 1,
    "role": "System Manager",
    "share": 1,
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Warehouse Operator",
+   "submit": 1,
+   "write": 1
+  },
+  {
+   "cancel": 1,
+   "create": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Warehouse Supervisor",
    "submit": 1,
    "write": 1
   }

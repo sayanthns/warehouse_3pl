@@ -125,7 +125,7 @@
    "fieldname": "uom",
    "fieldtype": "Select",
    "label": "UOM",
-   "options": "Per Pallet\nPer Unit\nPer Order\nPer Line\nPer Sqft\nPer Month\nPer Kg",
+   "options": "Per Pallet\nPer Unit\nPer Order\nPer Line\nPer Sqft\nPer Day\nPer Month\nPer Kg",
    "default": "Per Unit"
   },
   {
@@ -146,7 +146,7 @@
   }
  ],
  "links": [],
- "modified": "2026-03-30 00:00:00.000000",
+ "modified": "2026-12-23 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Warehouse 3PL",
  "name": "Billing Transaction",

@@ -15,6 +15,8 @@ class PutawayTask(Document):
         """Mark the putaway task as complete and create a Material Transfer Stock Entry."""
         if self.status == "Complete":
             frappe.throw("Putaway Task is already complete")
+        if self.status == "Cancelled":
+            frappe.throw("Putaway Task is cancelled")
         self._create_transfer_stock_entry()
         self.db_set("status", "Complete")
         self.db_set("completed_at", now_datetime())
@@ -47,5 +49,6 @@ class PutawayTask(Document):
 @frappe.whitelist()
 def complete_putaway(task_name):
     doc = frappe.get_doc("Putaway Task", task_name)
+    doc.check_permission("write")
     doc.complete()
     frappe.db.commit()

@@ -6,6 +6,7 @@ from warehouse_3pl.warehouse_3pl.doctype.warehouse_job_record.warehouse_job_reco
     get_job_dashboard_data,
     make_sales_invoice,
 )
+from warehouse_3pl.warehouse_3pl.utils.billing import make_invoice_from_charges
 
 CLIENT = "_Test Job Client"
 ITEM = "_Test Job Item"
@@ -76,32 +77,37 @@ class TestWarehouseJobRecord(FrappeTestCase):
     def charge_state(self, charge):
         return frappe.db.get_value("Billing Transaction", charge.name, ["invoiced", "sales_invoice"])
 
-    def test_pick_and_pack_charges_belong_to_the_job(self):
+    def ship_order(self, qty=10):
+        """Receive stock, then pick and pack an order of this job. Returns the Pack Task."""
         warehouse = frappe.db.get_value("Warehouse", {"is_group": 0, "company": self.job.company}, "name")
-        stock = frappe.get_doc({
+        frappe.get_doc({
             "doctype": "Stock Entry",
             "stock_entry_type": "Material Receipt",
             "company": self.job.company,
-            "items": [{"item_code": ITEM, "qty": 10, "t_warehouse": warehouse, "allow_zero_valuation_rate": 1}],
-        }).insert(ignore_permissions=True)
-        stock.submit()
+            "items": [{"item_code": ITEM, "qty": qty, "t_warehouse": warehouse, "allow_zero_valuation_rate": 1}],
+        }).insert(ignore_permissions=True).submit()
         order = frappe.get_doc({
             "doctype": "Client Order",
             "client": CLIENT,
             "warehouse_job": self.job.name,
             "order_date": today(),
-            "items": [{"item_code": ITEM, "qty": 10, "uom": "Nos"}],
+            "items": [{"item_code": ITEM, "qty": qty, "uom": "Nos"}],
         }).insert(ignore_permissions=True)
         pick = frappe.get_doc({
             "doctype": "Pick Task",
             "client_order": order.name,
             "client": CLIENT,
             "status": "Pending",
-            "items": [{"item_code": ITEM, "qty": 10, "from_location": warehouse, "status": "Pending"}],
+            "items": [{"item_code": ITEM, "qty": qty, "from_location": warehouse, "status": "Pending"}],
         }).insert(ignore_permissions=True)
-
         pick.complete()
-        frappe.get_doc("Pack Task", {"pick_task": pick.name}).complete()
+        pack = frappe.get_doc("Pack Task", {"pick_task": pick.name})
+        pack.complete()
+        pack.create_delivery_note()
+        return pack
+
+    def test_pick_and_pack_charges_belong_to_the_job(self):
+        self.ship_order()
 
         charges = frappe.get_all(
             "Billing Transaction", {"warehouse_job": self.job.name}, ["activity_type", "amount"]
@@ -110,6 +116,48 @@ class TestWarehouseJobRecord(FrappeTestCase):
             {row.activity_type: row.amount for row in charges},
             {"Picking": 20, "Packing": 30, "Shipping": 50},
         )
+
+    def test_packed_order_counts_as_stock_out(self):
+        self.assertFalse(get_job_dashboard_data(self.job.name)["stock_movements_outdated"])
+
+        self.ship_order()
+
+        overview = get_job_dashboard_data(self.job.name)
+        self.assertEqual(overview["total_out_qty"], 10)
+        self.assertEqual(overview["counts"]["delivery_note"], 1)
+
+    def test_stock_movements_are_outdated_until_fetched(self):
+        for shipped in (10, 20):
+            self.ship_order()
+            self.assertTrue(get_job_dashboard_data(self.job.name)["stock_movements_outdated"])
+
+            job = frappe.get_doc("Warehouse Job Record", self.job.name)
+            job.fetch_stock_movements()
+
+            self.assertEqual(job.total_out_qty, shipped)
+            self.assertFalse(get_job_dashboard_data(self.job.name)["stock_movements_outdated"])
+
+    def test_backfill_links_old_delivery_notes(self):
+        from warehouse_3pl.patches.v1_0.link_pack_delivery_notes_to_job import execute
+
+        old, linked = self.ship_order().delivery_note, self.ship_order().delivery_note
+        other_job = self.make_job()
+        frappe.db.set_value("Delivery Note", old, "custom_warehouse_job", None)
+        frappe.db.set_value("Delivery Note", linked, "custom_warehouse_job", other_job.name)
+
+        execute()
+
+        self.assertEqual(frappe.db.get_value("Delivery Note", old, "custom_warehouse_job"), self.job.name)
+        self.assertEqual(frappe.db.get_value("Delivery Note", linked, "custom_warehouse_job"), other_job.name)
+
+    def test_invoice_has_cost_center_and_due_date(self):
+        self.make_charge()
+        invoice = make_sales_invoice(self.job.name)
+
+        self.assertEqual(
+            invoice.cost_center, frappe.db.get_value("Company", self.job.company, "cost_center")
+        )
+        self.assertTrue(invoice.due_date)
 
     def test_submit_marks_charges_and_cancel_releases_them(self):
         charge = self.make_charge()
@@ -228,3 +276,51 @@ class TestWarehouseJobRecord(FrappeTestCase):
         self.assertEqual(
             frappe.db.get_value(old.doctype, already_linked.name, "warehouse_job"), other_job.name
         )
+
+    def test_revenue_leaves_out_vat_and_shows_what_is_left_to_invoice(self):
+        self.make_charge()
+        self.draft_invoice()
+        self.make_charge(qty=2)
+        overview = get_job_dashboard_data(self.job.name)
+        self.assertEqual(overview["total_revenue"], 60)
+        self.assertEqual(overview["to_invoice"], 10)
+
+    def test_overview_shows_progress_and_orders(self):
+        self.ship_order()
+        overview = get_job_dashboard_data(self.job.name)
+        self.assertEqual(
+            overview["progress"], {"received": 0, "put_away": 0, "picked": 10, "packed": 10, "shipped": 10}
+        )
+        self.assertEqual([order.status for order in overview["orders"]], ["Shipped"])
+
+    def test_invoice_from_selected_charges(self):
+        chosen = [self.make_charge().name, self.make_charge(qty=3).name]
+        self.make_charge(qty=99)
+        invoice = make_invoice_from_charges(chosen)
+        self.assertEqual({row.custom_billing_transaction for row in invoice.items}, set(chosen))
+        self.assertEqual(invoice.custom_warehouse_job, self.job.name)
+        invoice.insert(ignore_permissions=True)
+        self.assertEqual(invoice.net_total, 65)
+        invoice.submit()
+        self.assertRaises(frappe.ValidationError, make_invoice_from_charges, chosen)
+
+    def test_invoice_from_charges_of_several_jobs(self):
+        other = self.make_job()
+        names = [self.make_charge().name, self.make_charge(warehouse_job=other.name).name]
+        invoice = make_invoice_from_charges(frappe.as_json(names))
+        self.assertEqual(len(invoice.items), 2)
+        self.assertFalse(invoice.custom_warehouse_job)
+
+    def test_selected_charges_must_be_open_and_of_one_client(self):
+        charge = self.make_charge().name
+        other = "_Test Job Client 2"
+        if not frappe.db.exists("Customer", other):
+            customer = frappe.copy_doc(frappe.get_doc("Customer", CLIENT))
+            customer.update({"customer_name": other, "client_code": "TJO2"}).insert(ignore_permissions=True)
+        with self.assertRaisesRegex(frappe.ValidationError, "one client"):
+            make_invoice_from_charges([charge, self.make_charge(client=other, warehouse_job=None).name])
+        frappe.db.set_value("Billing Transaction", charge, "invoiced", 1)
+        with self.assertRaisesRegex(frappe.ValidationError, "Already invoiced"):
+            make_invoice_from_charges([charge])
+        for wrong in ([], "{}", [["like", "%"]]):
+            self.assertRaises(frappe.ValidationError, make_invoice_from_charges, wrong)

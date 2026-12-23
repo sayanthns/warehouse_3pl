@@ -155,7 +155,18 @@ doc_events = {
 		"validate": "warehouse_3pl.warehouse_3pl.utils.billing.validate_invoiced_charges",
 		"on_submit": "warehouse_3pl.warehouse_3pl.utils.billing.mark_charges_invoiced",
 		"on_cancel": "warehouse_3pl.warehouse_3pl.utils.billing.release_invoiced_charges",
-	}
+	},
+	"Delivery Note": {
+		"on_cancel": "warehouse_3pl.warehouse_3pl.doctype.pack_task.pack_task.release_cancelled_delivery_note",
+	},
+}
+
+after_migrate = ["warehouse_3pl.install.allow_mobile_app_requests"]
+
+doctype_js = {
+	"Receiving": "public/js/extra_services.js",
+	"Pick Task": "public/js/extra_services.js",
+	"Pack Task": "public/js/extra_services.js",
 }
 
 # Scheduled Tasks

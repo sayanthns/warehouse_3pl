@@ -1,16 +1,19 @@
 frappe.ui.form.on('Pack Task', {
     refresh(frm) {
-        if (frm.doc.status === 'Pending' && !frm.is_new()) {
-            frm.add_custom_button(__('Complete Packing'), function() {
-                frappe.call({
-                    method: 'warehouse_3pl.warehouse_3pl.doctype.pack_task.pack_task.complete_pack',
-                    args: { pack_name: frm.doc.name },
-                    callback: function() {
-                        frm.reload_doc();
-                        frappe.show_alert({message: __('Packing complete! Delivery Note created.'), indicator: 'green'});
-                    }
-                });
-            }).addClass('btn-primary');
+        const run = (method, message) => warehouse_3pl.run_task_step(
+            frm,
+            'warehouse_3pl.warehouse_3pl.doctype.pack_task.pack_task.' + method,
+            { pack_name: frm.doc.name },
+            message
+        );
+        if (!frm.is_new() && frm.doc.status === 'Pending') {
+            frm.add_custom_button(__('Start Packing'), () => run('start_pack', __('Packing started')));
+        }
+        if (!frm.is_new() && ['Pending', 'In Progress'].includes(frm.doc.status)) {
+            frm.add_custom_button(__('Complete Packing'), () => run('complete_pack', __('Order packed'))).addClass('btn-primary');
+        }
+        if (frm.doc.status === 'Complete' && !frm.doc.delivery_note) {
+            frm.add_custom_button(__('Create Delivery Note'), () => run('create_delivery_note', __('Order shipped. Delivery Note created.'))).addClass('btn-primary');
         }
         if (frm.doc.delivery_note) {
             frm.add_custom_button(__('Delivery Note'), function() {

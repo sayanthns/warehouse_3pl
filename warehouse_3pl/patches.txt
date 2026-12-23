@@ -6,3 +6,5 @@
 # Patches added in this section will be executed after doctypes are migrated
 warehouse_3pl.patches.v1_0.add_charge_link_to_invoice_items
 warehouse_3pl.patches.v1_0.link_task_charges_to_job
+warehouse_3pl.patches.v1_0.link_pack_delivery_notes_to_job
+warehouse_3pl.patches.v1_0.set_picked_status_on_orders

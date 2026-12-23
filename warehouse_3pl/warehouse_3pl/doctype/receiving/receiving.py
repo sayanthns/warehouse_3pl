@@ -2,17 +2,21 @@ import frappe
 from frappe.model.document import Document
 from frappe.utils import today
 
+from warehouse_3pl.warehouse_3pl.utils.services import charge_services, set_services
+
 
 class Receiving(Document):
     def validate(self):
         self.validate_client_is_3pl()
         self.validate_items()
         self.pull_from_asn()
+        set_services(self, sum(row.received_qty or 0 for row in self.items))
 
     def on_submit(self):
         self.create_stock_entry()
         self.create_putaway_tasks()
         self.log_billing_transaction()
+        charge_services(self, self.warehouse_job, self.receiving_date)
         self.update_asn_status()
         self.db_set("status", "Complete")
 

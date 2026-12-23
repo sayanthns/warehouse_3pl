@@ -106,35 +106,71 @@ class TestPackTask(FrappeTestCase):
         pack = _make_pack_task(order.name)
         self.assertEqual(pack.status, "Pending")
 
-    # Test 2: Complete -> creates Delivery Note
-    def test_complete_creates_delivery_note(self):
-        wh = _get_company_warehouse()
-        _add_stock(_ITEM, 100, wh)
+    def make_pack(self):
+        _add_stock(_ITEM, 100, _get_company_warehouse())
         order = _make_client_order()
-        pack = _make_pack_task(order.name)
+        return order, _make_pack_task(order.name)
+
+    def assert_status(self, order, status):
+        self.assertEqual(frappe.db.get_value("Client Order", order.name, "status"), status)
+
+    # Test 2: Start and complete -> Packing, then Packed. Goods stay in stock.
+    def test_packing_does_not_ship(self):
+        order, pack = self.make_pack()
+        pack.start()
+        self.assert_status(order, "Packing")
         pack.complete()
-        pack.reload()
         self.assertEqual(pack.status, "Complete")
-        self.assertTrue(pack.delivery_note)
-        dn = frappe.get_doc("Delivery Note", pack.delivery_note)
-        self.assertEqual(dn.docstatus, 1)
+        self.assertFalse(pack.delivery_note)
+        self.assert_status(order, "Packed")
 
-    # Test 3: Complete -> updates order status to Shipped
-    def test_complete_updates_order_status_to_shipped(self):
-        wh = _get_company_warehouse()
-        _add_stock(_ITEM, 100, wh)
-        order = _make_client_order()
-        pack = _make_pack_task(order.name)
+    # Test 3: Delivery Note -> Shipped
+    def test_delivery_note_ships_the_order(self):
+        order, pack = self.make_pack()
         pack.complete()
-        order.reload()
-        self.assertEqual(order.status, "Shipped")
+        name = pack.create_delivery_note()
+        self.assertEqual(pack.delivery_note, name)
+        self.assertEqual(frappe.db.get_value("Delivery Note", name, "docstatus"), 1)
+        self.assert_status(order, "Shipped")
 
-    # Test 4: Double complete -> raises error
-    def test_double_complete_raises_error(self):
-        wh = _get_company_warehouse()
-        _add_stock(_ITEM, 100, wh)
-        order = _make_client_order()
-        pack = _make_pack_task(order.name)
+    def test_delivery_note_needs_packing_and_is_made_once(self):
+        _order, pack = self.make_pack()
+        self.assertRaises(ValidationError, pack.create_delivery_note)
         pack.complete()
-        with self.assertRaises(ValidationError):
-            pack.complete()
+        pack.create_delivery_note()
+        self.assertRaises(ValidationError, pack.create_delivery_note)
+
+    # Test 4: Cancelled Delivery Note -> the order is packed again and can ship again
+    def test_cancelled_delivery_note_returns_order_to_packed(self):
+        order, pack = self.make_pack()
+        pack.complete()
+        first = pack.create_delivery_note()
+        frappe.get_doc("Delivery Note", first).cancel()
+        self.assert_status(order, "Packed")
+        pack.reload()
+        self.assertFalse(pack.delivery_note)
+        self.assertNotEqual(pack.create_delivery_note(), first)
+        self.assert_status(order, "Shipped")
+
+    # Test 5: Goods leave the bins they were picked from
+    def test_ships_from_the_picked_bins(self):
+        company = frappe.get_all("Company", limit=1)[0].name
+        bins = frappe.get_all("Warehouse", {"is_group": 0, "company": company}, pluck="name", limit=2)
+        for warehouse in bins:
+            _add_stock(_ITEM, 100, warehouse)
+        order = _make_client_order()
+        pick = frappe.get_doc({
+            "doctype": "Pick Task",
+            "client_order": order.name,
+            "client": _CLIENT,
+            "status": "Pending",
+            "items": [
+                {"item_code": _ITEM, "qty": 6, "from_location": bins[0]},
+                {"item_code": _ITEM, "qty": 4, "from_location": bins[1]},
+            ],
+        }).insert(ignore_permissions=True)
+        pick.complete()
+        pack = frappe.get_doc("Pack Task", {"pick_task": pick.name})
+        pack.complete()
+        rows = frappe.get_all("Delivery Note Item", {"parent": pack.create_delivery_note()}, ["warehouse", "qty"])
+        self.assertEqual({row.warehouse: row.qty for row in rows}, {bins[0]: 6, bins[1]: 4})

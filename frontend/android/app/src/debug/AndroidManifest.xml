@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug builds only: tests against a site on this computer, reached with "adb reverse" -->
+    <application android:networkSecurityConfig="@xml/debug_network" />
+</manifest>

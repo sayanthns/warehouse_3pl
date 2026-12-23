@@ -1,9 +1,12 @@
 import frappe
+from erpnext.accounts.party import get_due_date
 from frappe import _
 from frappe.query_builder.functions import Sum
 from frappe.utils import add_months, escape_html, flt, get_first_day, get_last_day, getdate, today
 
 from warehouse_3pl.warehouse_3pl.doctype.rate_card.rate_card import get_active_rate_card, get_rate
+
+INVOICE_FIELDS = ["name", "activity_type", "qty", "rate", "uom"]
 
 
 def create_billing_transaction(client, activity_type, qty, source_doctype, source_name,
@@ -202,3 +205,66 @@ def get_charges_on_job_invoices(job_name):
         ["custom_billing_transaction", "parent"],
     )
     return {row.custom_billing_transaction: row.parent for row in rows}
+
+
+@frappe.whitelist()
+def make_invoice_from_charges(names: str | list):
+    """Create one unsaved Sales Invoice from the selected Billing Transactions of one client."""
+    names = frappe.parse_json(names)
+    if not isinstance(names, list) or not names or not all(isinstance(name, str) for name in names):
+        frappe.throw(_("Select at least one Billing Transaction"))
+    frappe.has_permission("Sales Invoice", "create", throw=True)
+
+    # get_list, so a user can only invoice charges that they may read
+    charges = frappe.get_list(
+        "Billing Transaction",
+        filters={"name": ("in", names)},
+        fields=[*INVOICE_FIELDS, "client", "warehouse_job", "invoiced", "sales_invoice"],
+        order_by="transaction_date, creation",
+        limit_page_length=0,
+    )
+    billed = [charge.name for charge in charges if charge.invoiced or charge.sales_invoice]
+    if billed:
+        frappe.throw(_("Already invoiced: {0}. Unselect them and try again.").format(", ".join(billed)))
+    charges = [charge for charge in charges if charge.qty]
+    if not charges:
+        frappe.throw(_("The selected charges have no quantity to invoice"))
+    if len({charge.client for charge in charges}) > 1:
+        frappe.throw(_("Select charges of one client only"))
+
+    jobs = {charge.warehouse_job for charge in charges}
+    companies = set(
+        frappe.get_all("Warehouse Job Record", {"name": ("in", [job for job in jobs if job])}, pluck="company")
+    )
+    if len(companies) > 1:
+        frappe.throw(_("Select charges of one company only: {0}").format(", ".join(sorted(companies))))
+    company = companies.pop() if companies else frappe.defaults.get_user_default("Company")
+
+    return build_invoice(charges, charges[0].client, company, jobs.pop() if len(jobs) == 1 else None)
+
+
+def build_invoice(charges, client, company, warehouse_job=None):
+    """Return an unsaved Sales Invoice with one line per charge."""
+    si = frappe.new_doc("Sales Invoice")
+    si.customer = client
+    si.company = company
+    si.custom_warehouse_job = warehouse_job
+    si.posting_date = today()
+    si.due_date = get_due_date(si.posting_date, "Customer", client, company)
+    income_account, si.cost_center = frappe.get_cached_value(
+        "Company", company, ["default_income_account", "cost_center"]) or (None, None)
+
+    for charge in charges:
+        si.append("items", {
+            "item_name": charge.activity_type,
+            "description": f"{charge.activity_type} - {charge.qty} {charge.uom}",
+            # ERPNext refuses a negative qty here, so a correction goes in with a negative rate.
+            # That needs "Allow Negative rates for Items" in Selling Settings.
+            "qty": abs(charge.qty),
+            "rate": (charge.rate or 0) * (-1 if charge.qty < 0 else 1),
+            "uom": "Nos",
+            "income_account": income_account,
+            "cost_center": si.cost_center,
+            "custom_billing_transaction": charge.name,
+        })
+    return si
