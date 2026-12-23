@@ -175,7 +175,7 @@ def make_delivery_note(job_name):
 
     # Get items from receivings linked to this job
     receivings = frappe.get_all("Receiving",
-        filters={"warehouse_job": job_name},
+        filters={"warehouse_job": job_name, "docstatus": 1},
         pluck="name")
 
     items_map = {}

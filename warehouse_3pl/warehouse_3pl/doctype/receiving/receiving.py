@@ -3,10 +3,17 @@ from frappe.model.document import Document
 from frappe.utils import today
 
 from warehouse_3pl.warehouse_3pl.doctype.asn.asn import check_asn_is_open, update_receiving_status
+from warehouse_3pl.warehouse_3pl.utils.billing import cancel_charges_of
 from warehouse_3pl.warehouse_3pl.utils.services import charge_services, set_services
 
 
 class Receiving(Document):
+    def before_insert(self):
+        # An amendment is a new receipt. The desk copies these from the cancelled one.
+        # receiving.js clears the Stock Entry, because Frappe checks links before this runs.
+        if self.amended_from:
+            self.update({"status": "Draft", "billing_transaction": None, "mobile_request_id": None})
+
     def validate(self):
         self.validate_client_is_3pl()
         self.validate_items()
@@ -26,6 +33,8 @@ class Receiving(Document):
         self.db_set("status", "Complete")
 
     def on_cancel(self):
+        cancel_charges_of(self)
+        self.db_set("billing_transaction", None)
         self.cancel_stock_entry()
         self.cancel_putaway_tasks()
         self.update_asn_status()

@@ -35,6 +35,59 @@ def create_billing_transaction(client, activity_type, qty, source_doctype, sourc
     return bt.name
 
 
+def cancel_charges_of(doc):
+    """The work was cancelled: remove its charges, or correct them if they are already invoiced.
+
+    An invoice accepted by ZATCA cannot be cancelled, so an invoiced charge gets an opposite
+    charge instead, which lowers the client's next invoice.
+    """
+    charges = frappe.get_all(
+        "Billing Transaction", {"source_doctype": doc.doctype, "source_name": doc.name}, pluck="name", order_by="creation"
+    )
+    corrected = []
+    for name in charges:
+        # Locked, so an invoice cannot take the charge at the same moment
+        charge = frappe.get_doc("Billing Transaction", name, for_update=True)
+        if charge.invoiced or charge.sales_invoice:
+            corrected.append((create_correction(charge), charge.sales_invoice))
+            continue
+        if invoice := frappe.db.get_value(
+            "Sales Invoice Item", {"custom_billing_transaction": name, "docstatus": 0}, "parent"
+        ):
+            frappe.throw(
+                _("Charge {0} is on draft invoice {1}. Delete that invoice or remove the row, then cancel again.").format(
+                    name, frappe.bold(invoice)
+                ),
+                title=_("Charge is on a draft invoice"),
+            )
+        # force: an invoice that was cancelled earlier can still mention the charge
+        frappe.delete_doc("Billing Transaction", name, force=True, ignore_permissions=True)
+
+    if corrected:
+        frappe.msgprint(
+            _("These charges were already invoiced, so a correction was added for the next invoice:")
+            + "<br>"
+            + "<br>".join(f"{correction} ({invoice or _('Invoiced')})" for correction, invoice in corrected)
+            + "<br><br>"
+            + _("If you give the client a credit note instead, delete the correction."),
+            title=_("Charges corrected"),
+            indicator="orange",
+        )
+
+
+def create_correction(charge):
+    correction = frappe.copy_doc(charge)
+    correction.update({
+        "qty": -charge.qty,
+        "transaction_date": today(),
+        # Same month as the charge: the monthly minimum of this month must not take the credit back
+        "billing_period": charge.billing_period,
+        "invoiced": 0,
+        "sales_invoice": None,
+    })
+    return correction.insert(ignore_permissions=True).name
+
+
 def get_job_of_order(client_order):
     return client_order and frappe.db.get_value("Client Order", client_order, "warehouse_job")
 

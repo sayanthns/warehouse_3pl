@@ -11,6 +11,12 @@ frappe.ui.form.on('Receiving', {
             return { filters: filters };
         });
     },
+    onload(frm) {
+        // Amend copies the cancelled Stock Entry, and Frappe refuses to save with it
+        if (frm.is_new() && frm.doc.amended_from) {
+            frm.doc.stock_entry = null;
+        }
+    },
     warehouse_job(frm) {
         if (frm.doc.warehouse_job && !frm.doc.client) {
             frappe.db.get_value('Warehouse Job Record', frm.doc.warehouse_job, 'client', function(r) {
